@@ -459,6 +459,108 @@ class TestBroker(unittest.TestCase):
         self.assertEqual(trades2[0].price, 95.5)
         self.assertEqual(broker.get_position("AAPL").size, 0)
 
+    def test_strategy_stop_loss_order_creation_and_execution(self):
+        broker = Broker(cash=10000)
+        broker.current_ts = pd.Timestamp("2024-01-01 10:00:00")
+
+        class SimpleStopStrategy(Strategy):
+            def on_data(self, ts, data):
+                pass
+
+        strat = SimpleStopStrategy(broker=broker)
+
+        # Place BUY with stop_loss_price = 95.0
+        entry_order = strat.buy(
+            "AAPL",
+            size=10,
+            entry_price=100.0,
+            stop_loss_price=95.0,
+        )
+        self.assertIsNotNone(entry_order)
+        # Verify that broker received 2 orders: entry MARKET order and child SL order
+        self.assertEqual(len(broker.orders), 2)
+        sl_orders = [o for o in broker.orders.values() if o.type == "SL"]
+        self.assertEqual(len(sl_orders), 1)
+        sl_order = sl_orders[0]
+        self.assertEqual(sl_order.parent_id, entry_order.id)
+        self.assertEqual(sl_order.stop_price, 95.0)
+        self.assertEqual(sl_order.side, "SELL")
+
+        # Bar 1: Entry order fills at 100.0. Low is 98.0 (does not hit SL 95.0).
+        broker.current_ts = pd.Timestamp("2024-01-01 10:01:00")
+        bar1 = {"AAPL": (broker.current_ts, 100.0, 102.0, 98.0, 101.0, 1000)}
+        trades1 = broker.process_orders(broker.current_ts, bar1)
+        self.assertEqual(len(trades1), 1)  # Entry executed
+        self.assertEqual(entry_order.status, "EXECUTED")
+        self.assertEqual(broker.get_position("AAPL").size, 10)
+        self.assertEqual(sl_order.status, "CREATED")
+
+        # Bar 2: Price breaks down, Low hits 94.0 <= stop_price 95.0. SL fills!
+        broker.current_ts = pd.Timestamp("2024-01-01 10:02:00")
+        bar2 = {"AAPL": (broker.current_ts, 99.0, 99.0, 94.0, 94.5, 1000)}
+        trades2 = broker.process_orders(broker.current_ts, bar2)
+        self.assertEqual(len(trades2), 1)  # SL executed
+        self.assertEqual(sl_order.status, "EXECUTED")
+        self.assertEqual(trades2[0].price, 95.0)
+        self.assertEqual(broker.get_position("AAPL").size, 0)
+
+    def test_strategy_bracket_oco_take_profit_cancels_stop_loss(self):
+        broker = Broker(cash=10000)
+        broker.current_ts = pd.Timestamp("2024-01-01 10:00:00")
+
+        class SimpleBracketStrategy(Strategy):
+            def on_data(self, ts, data):
+                pass
+
+        strat = SimpleBracketStrategy(broker=broker)
+
+        # Place BUY with SL = 95.0 and TP = 110.0
+        entry_order = strat.buy(
+            "AAPL",
+            size=10,
+            entry_price=100.0,
+            stop_loss_price=95.0,
+            take_profit_price=110.0,
+        )
+        self.assertEqual(len(broker.orders), 3)  # entry + SL + TP
+        sl_order = [o for o in broker.orders.values() if o.type == "SL"][0]
+        tp_order = [o for o in broker.orders.values() if o.type == "LIMIT"][0]
+        self.assertEqual(sl_order.oco_group_id, tp_order.oco_group_id)
+
+        # Bar 1: Entry executes at 100.0
+        broker.current_ts = pd.Timestamp("2024-01-01 10:01:00")
+        bar1 = {"AAPL": (broker.current_ts, 100.0, 105.0, 98.0, 102.0, 1000)}
+        broker.process_orders(broker.current_ts, bar1)
+        self.assertEqual(broker.get_position("AAPL").size, 10)
+
+        # Bar 2: High touches 112.0 >= 110.0 TP limit price
+        broker.current_ts = pd.Timestamp("2024-01-01 10:02:00")
+        bar2 = {"AAPL": (broker.current_ts, 103.0, 112.0, 101.0, 111.0, 1000)}
+        trades2 = broker.process_orders(broker.current_ts, bar2)
+        self.assertEqual(len(trades2), 1)
+        self.assertEqual(tp_order.status, "EXECUTED")
+        self.assertEqual(sl_order.status, "CANCELLED")  # Sibling SL order cancelled via OCO!
+        self.assertEqual(broker.get_position("AAPL").size, 0)
+
+    def test_child_stop_loss_cancelled_if_parent_rejected(self):
+        # Initial cash is 100. Trying to buy 10 shares @ 100 ($1000) will be REJECTED
+        broker = Broker(cash=100)
+        broker.current_ts = pd.Timestamp("2024-01-01 10:00:00")
+
+        class RejectionStrategy(Strategy):
+            def on_data(self, ts, data):
+                pass
+
+        strat = RejectionStrategy(broker=broker)
+        entry_order = strat.buy("AAPL", size=10, entry_price=100.0, stop_loss_price=95.0)
+        sl_order = [o for o in broker.orders.values() if o.type == "SL"][0]
+
+        # Process orders: Entry rejected due to lack of cash
+        broker.process_orders(broker.current_ts, {"AAPL": make_bar(100.0)})
+        self.assertEqual(entry_order.status, "REJECTED")
+        self.assertEqual(sl_order.status, "CANCELLED")
+        self.assertEqual(broker.get_position("AAPL").size, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

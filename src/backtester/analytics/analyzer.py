@@ -60,14 +60,8 @@ class DefaultAnalyzer(Analyzer):
 
     def on_bar(self, ts, data):
         broker = self.backtester._broker
-        # Calculate total portfolio value (cash + value of open positions)
-        positions_value = sum(
-            pos.size * data[pos.asset][4]  # pos.size * current_close_price
-            for pos in broker.positions.values()
-            if pos.asset in data and data[pos.asset] is not None
-        )
-        total_value = broker.cash + positions_value
-        self.equity_curve.append((ts, total_value))
+        # Total portfolio Net Asset Value (NAV) marked to market
+        self.equity_curve.append((ts, broker.equity))
 
     def on_trade(self, trade):
         self.trades.append(trade)
@@ -159,3 +153,18 @@ class DefaultAnalyzer(Analyzer):
             "Max Drawdown (%)": max_drawdown,
             "Equity Curve": equity_df,
         }
+
+    def to_dict(self) -> dict:
+        """Returns clean JSON-serializable performance metrics for autonomous agents."""
+        res = self.get_results()
+        clean = {}
+        for k, v in res.items():
+            if k == "Equity Curve":
+                continue
+            if isinstance(v, (np.floating, float)):
+                clean[k] = float(v) if not np.isnan(v) else 0.0
+            elif isinstance(v, (np.integer, int)):
+                clean[k] = int(v)
+            else:
+                clean[k] = v
+        return clean

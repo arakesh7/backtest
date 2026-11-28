@@ -16,5 +16,11 @@ dependencies = [
     "tabulate>=0.9.0",
 ]
 
+[project.scripts]
+backtester = "backtester.cli.main:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

@@ -1,0 +1,24 @@
+# Backtester Workspace Configuration File
+
+[backtest]
+initial_capital = 1000000.0
+start_date = "2023-01-01"
+end_date = "2024-01-01"
+frequency = "1d"
+symbols = ["RELIANCE", "TCS", "INFY"]
+
+[data]
+# Options: "qdata" (binary/feather store) or "csv"
+loader = "qdata"
+data_dir = "G:/qdata_data"
+
+[execution]
+commission_type = "flat"  # "flat", "percentage", or "none"
+commission_fee = 20.0
+slippage_pct = 0.0005
+intra_bar_fill_model = "CONSERVATIVE"
+
+[reporting]
+generate_tearsheet = true
+output_dir = "reports"
+theme = "institutional"  # "institutional" or "simple"

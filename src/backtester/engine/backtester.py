@@ -1,5 +1,6 @@
 from datetime import timedelta
 import logging
+from typing import Any, Optional, Union
 import pandas as pd
 
 from ..analytics.analyzer import DefaultAnalyzer
@@ -63,6 +64,7 @@ class Backtester:
 
     def _attach_components(self):
         """Attach backtester reference to its components."""
+        self.strategy.backtester = self
         for analyzer in self.analyzers:
             analyzer.attach_backtester(self)
 
@@ -114,6 +116,12 @@ class Backtester:
 
             self.strategy.next(ts, data)
 
+        for analyzer in self.analyzers:
+            analyzer.on_end()
+
+        if hasattr(self.strategy, "on_end") and callable(self.strategy.on_end):
+            self.strategy.on_end()
+
         return self.get_results()
 
     def _should_refresh_universe(self, current_time) -> bool:
@@ -139,3 +147,31 @@ class Backtester:
         for analyzer in self.analyzers:
             all_results[analyzer.__class__.__name__] = analyzer.get_results()
         return all_results
+
+    def generate_tearsheet(
+        self,
+        filepath: str = "reports/tearsheet.html",
+        title: str = None,
+        risk_free_rate: float = 0.0,
+        theme: Any = "default",
+    ) -> str:
+        """
+        Generates and saves a full interactive HTML performance tearsheet.
+
+        Args:
+            filepath: Path where HTML tearsheet will be saved.
+            title: Custom title for the report.
+            risk_free_rate: Annualized risk-free rate.
+            theme: Presentation theme name (e.g. 'default', 'institutional', 'simple')
+                   or a BaseTheme subclass/instance.
+        """
+        from ..analytics.tearsheet import Tearsheet
+
+        ts = Tearsheet.from_backtester(
+            self,
+            title=title,
+            risk_free_rate=risk_free_rate,
+            theme=theme,
+        )
+        return ts.save_html(filepath, theme=theme)
+

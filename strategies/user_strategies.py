@@ -207,7 +207,11 @@ class OpeningRangeBreakoutStrategy(Intraday):
 
         # --- Position and Risk Management (Check for SL/TP) ---
         for symbol, details in list(self._position_details.items()):
-            if symbol not in data or symbol not in self.broker.positions:
+            pos = self.broker.get_position(symbol)
+            if pos.size == 0:
+                del self._position_details[symbol]
+                continue
+            if symbol not in data:
                 continue
 
             current_price = data[symbol][4]  # Using close price for check
@@ -355,6 +359,8 @@ class VWAPPullbackStrategy(Strategy):
             position = self.broker.get_position(symbol)
 
             # --- Risk Management for Open Positions ---
+            if symbol in self._position_details and position.size == 0:
+                del self._position_details[symbol]
             if position.size != 0 and symbol in self._position_details:
                 details = self._position_details[symbol]
                 if (
@@ -594,7 +600,11 @@ class RsiMeanReversionStrategy(Intraday):
 
         # --- Position and Risk Management (Check for SL/TP) ---
         for symbol, details in list(self._position_details.items()):
-            if symbol not in data or symbol not in self.broker.positions:
+            pos = self.broker.get_position(symbol)
+            if pos.size == 0:
+                del self._position_details[symbol]
+                continue
+            if symbol not in data:
                 continue
 
             current_price = data[symbol][4]  # Using close price for check

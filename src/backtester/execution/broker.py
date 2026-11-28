@@ -20,6 +20,7 @@ class Broker:
         self.positions = {}  # key: asset, value: Position
         self.trades = {}
         self.cash = cash
+        self.initial_cash = float(cash)
         self.commission = 0
         self.commission_model = commission_model or NoCommission()
         self.current_prices = {}  # key: asset, value: latest known market price
@@ -83,6 +84,7 @@ class Broker:
         trigger_price: float = None,
         stop_price: float = None,
         oco_group_id: str = None,
+        parent_id: str = None,
     ) -> Order:
         order = Order(
             size=size,
@@ -94,6 +96,7 @@ class Broker:
             trigger_price=trigger_price,
             stop_price=stop_price,
             oco_group_id=oco_group_id,
+            parent_id=parent_id,
         )
         self.orders[order.id] = order
         logger.info(f"Order placed: {order}")
@@ -212,11 +215,42 @@ class Broker:
             for order in self.orders.values()
             if order.status in ("CREATED", "PARTIALLY_FILLED")
         ]
+        # Ensure parent entry orders are evaluated before dependent child exit orders
+        active_orders.sort(key=lambda o: 1 if o.parent_id else 0)
         sorted_orders = self._sort_orders_for_execution(active_orders, data)
 
         for order in sorted_orders:
             if order.status not in ("CREATED", "PARTIALLY_FILLED"):
                 continue
+
+            # If child order, verify parent status and open position
+            if order.parent_id:
+                parent = self.orders.get(order.parent_id)
+                if parent is None or parent.status in ("CANCELLED", "REJECTED"):
+                    order.cancel()
+                    logger.info(
+                        f"Child order {order.id} cancelled because parent {order.parent_id} was "
+                        f"{getattr(parent, 'status', 'MISSING')}"
+                    )
+                    continue
+                if parent.status != "EXECUTED":
+                    # Parent order has not executed yet; wait for parent fill
+                    continue
+                # Position check: if position is already closed, child exit order should be cancelled
+                pos = self.get_position(order.asset)
+                if parent.side == "BUY" and pos.size <= 0:
+                    order.cancel()
+                    logger.info(
+                        f"Child exit order {order.id} cancelled as long position in {order.asset} is already closed."
+                    )
+                    continue
+                elif parent.side == "SELL" and pos.size >= 0:
+                    order.cancel()
+                    logger.info(
+                        f"Child exit order {order.id} cancelled as short position in {order.asset} is already closed."
+                    )
+                    continue
+
             trade = self._process_order(order, data)
             if trade:
                 executed_trades.append(trade)
